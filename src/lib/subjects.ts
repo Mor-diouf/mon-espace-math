@@ -71,6 +71,7 @@ export const UES: UE[] = [
 
   ue("Analyse 3", "Analyse 3", "L2", 1, D.analyse),
   ue("Algèbre 3", "Algèbre 3", "L2", 1, D.algebre),
+  ue("Probabilités 1", "Probabilités 1", "L2", 1, D.proba),
   ue("Analyse 4", "Analyse 4", "L2", 2, D.analyse),
   ue("Équations aux dérivées partielles", "EDP", "L2", 2, D.edp),
 
