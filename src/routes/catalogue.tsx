@@ -7,7 +7,16 @@ import { OptionSheet, type Option } from "@/components/OptionSheet";
 import { TopBar } from "@/components/TopBar";
 import { filterDocs, useDocs, useDocsStatus, type DocFilters } from "@/lib/docs";
 import { isPending } from "@/lib/remote";
-import { DOC_TYPES, findUE, LEVEL_NAMES, LEVELS, subjectShort, UES, uesOf } from "@/lib/subjects";
+import {
+  DOC_TYPES,
+  findUE,
+  LEVEL_NAMES,
+  LEVELS,
+  semesterNumber,
+  subjectShort,
+  UES,
+  uesOf,
+} from "@/lib/subjects";
 
 /** Retire les filtres vides pour garder une adresse propre (/catalogue?matiere=Analyse). */
 function clean(f: DocFilters): DocFilters {
@@ -109,7 +118,9 @@ function Catalogue() {
       ...ues.map((u) => ({
         v: u.name,
         l: u.name,
-        sub: [u.level, u.semester && `S${u.semester}`, u.option].filter(Boolean).join(" · "),
+        sub: [u.level, u.semester && `S${semesterNumber(u.level, u.semester)}`, u.option]
+          .filter(Boolean)
+          .join(" · "),
       })),
       ...legacy.map((s) => ({ v: s, l: s, sub: "Ancienne matière" })),
     ];

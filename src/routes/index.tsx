@@ -10,7 +10,7 @@ import { pickNext, useAnnonces } from "@/lib/annonces";
 import { useDocs, useDocsStatus } from "@/lib/docs";
 import { isPending } from "@/lib/remote";
 import { levelStore, useHydrated, useLevel } from "@/lib/store";
-import { LEVEL_NAMES, LEVELS, todayISO, uesOf, type UE } from "@/lib/subjects";
+import { LEVEL_NAMES, LEVELS, semesterNumber, todayISO, uesOf, type UE } from "@/lib/subjects";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -125,7 +125,9 @@ function Index() {
             return (
               <div key={sem ?? 0} className="mb-3">
                 {sem && (
-                  <p className="mb-1.5 text-xs font-bold text-muted-foreground">Semestre {sem}</p>
+                  <p className="mb-1.5 text-xs font-bold text-muted-foreground">
+                    Semestre {semesterNumber(level, sem)}
+                  </p>
                 )}
                 <div className="grid grid-cols-3 gap-2">
                   {ues.map((u) => (

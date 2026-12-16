@@ -101,6 +101,13 @@ const LEGACY: Record<string, Discipline & { short: string }> = {
   "Équations différentielles": { short: "Équ. diff.", ...D.edp },
 };
 
+/**
+ * Numéro du semestre dans tout le cursus : semestre 1 ou 2 de l'année → S1-S2 en L1,
+ * S3-S4 en L2, S5-S6 en L3, S7-S8 en M1, S9-S10 en M2.
+ */
+export const semesterNumber = (level: string, semester: 1 | 2) =>
+  Math.max(LEVELS.indexOf(level as Level), 0) * 2 + semester;
+
 export const findUE = (name: string) => UES.find((u) => u.name === name);
 export const uesOf = (level: string) => UES.filter((u) => u.level === level);
 

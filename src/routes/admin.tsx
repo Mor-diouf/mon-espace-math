@@ -18,7 +18,16 @@ import { CatMedallion } from "@/components/CatBadge";
 import { addAnnonce, ANNONCE_CATS, removeAnnonce, useAnnonces } from "@/lib/annonces";
 import { recheckAuth, signIn, signOut, useAuth } from "@/lib/auth";
 import { addDoc, MAX_PDF_BYTES, removeDoc, useDocs, useDocsStatus } from "@/lib/docs";
-import { DOC_TYPES, findUE, formatDate, LEVEL_NAMES, LEVELS, UES, uesOf } from "@/lib/subjects";
+import {
+  DOC_TYPES,
+  findUE,
+  formatDate,
+  LEVEL_NAMES,
+  LEVELS,
+  semesterNumber,
+  UES,
+  uesOf,
+} from "@/lib/subjects";
 import { supabaseReady } from "@/lib/supabase";
 
 export const Route = createFileRoute("/admin")({
@@ -237,7 +246,9 @@ function UESelect({ name }: { name: string }) {
           <optgroup key={l} label={LEVEL_NAMES[l] ?? l}>
             {uesOf(l).map((u) => (
               <option key={u.name} value={u.name}>
-                {[u.name, u.semester && `S${u.semester}`, u.option].filter(Boolean).join(" · ")}
+                {[u.name, u.semester && `S${semesterNumber(u.level, u.semester)}`, u.option]
+                  .filter(Boolean)
+                  .join(" · ")}
               </option>
             ))}
           </optgroup>
