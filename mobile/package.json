@@ -1,0 +1,17 @@
+{
+  "name": "mon-espace-math-mobile",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Application Android de Mon Espace Math : ouvre le site comme une vraie app (Capacitor).",
+  "scripts": {
+    "sync": "cap sync android",
+    "apk": "cap sync android && cd android-app && gradlew.bat assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.3.8",
+    "@capacitor/core": "8.3.8"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.3.8"
+  }
+}

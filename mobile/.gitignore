@@ -1,0 +1,8 @@
+node_modules/
+# Les APK se partagent à part, pas dans git
+*.apk
+*.aab
+# Clé de signature et mots de passe : jamais dans git
+keystore.properties
+*.jks
+*.keystore
