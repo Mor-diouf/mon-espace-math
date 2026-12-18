@@ -1,12 +1,14 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import type { MouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent } from "react";
+import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
 import { BookOpen, CircleCheck, CloudDownload, Download, FileQuestion, Star } from "lucide-react";
 import { toast } from "sonner";
 import { DocList, downloadSoon, SubjectTile, useOfflineToggle } from "@/components/DocRow";
 import { ActionBar, btnOutline, btnPrimary, DemoNote, EmptyState, Pending } from "@/components/kit";
 import { barButton, TopBar } from "@/components/TopBar";
 import { DOCS, useDoc, useDocs, useDocsStatus, useFavorites, type Doc } from "@/lib/docs";
-import { openStored, pdfName } from "@/lib/offline";
+import { openStored, pdfName, savedPdfBytes } from "@/lib/offline";
+import { loadPdfJs } from "@/lib/pdf";
 import { isPending } from "@/lib/remote";
 import { formatDate, subjectTile } from "@/lib/subjects";
 
@@ -218,28 +220,141 @@ function DocDetail({ d, demo }: { d: Doc; demo: boolean }) {
   );
 }
 
-/** Aperçu dessiné du haut de la première page, en attendant le vrai lecteur PDF. Purement décoratif. */
+/**
+ * Cadre du texte sur la page dessinée : les marges blanches sont ignorées.
+ * Seule la moitié haute de la page compte, puisque l'extrait n'en montre que le début.
+ * Renvoie null si la page semble vide.
+ */
+function contentBox(ctx: CanvasRenderingContext2D, width: number, height: number) {
+  const rows = Math.floor(height / 2);
+  const px = ctx.getImageData(0, 0, width, rows).data;
+  let left = width;
+  let right = -1;
+  let top = -1;
+  for (let yy = 0; yy < rows; yy++) {
+    for (let xx = 0; xx < width; xx++) {
+      const i = (yy * width + xx) * 4;
+      // Un pixel « écrit » : nettement plus foncé que le blanc du papier.
+      if ((px[i] ?? 255) + (px[i + 1] ?? 255) + (px[i + 2] ?? 255) < 600) {
+        if (top < 0) top = yy;
+        if (xx < left) left = xx;
+        if (xx > right) right = xx;
+      }
+    }
+  }
+  return right < 0 ? null : { left, right, top };
+}
+
+/**
+ * Extrait du document : le haut de sa première page, dessiné sur le téléphone avec le lecteur PDF.
+ * Sans copie hors ligne, seuls les morceaux du fichier utiles à la page 1 sont téléchargés.
+ * Tant que l'extrait n'est pas prêt (ou sans PDF, ou sans réseau), un dessin le remplace.
+ */
 function PdfPreview({ d, demo }: { d: Doc; demo: boolean }) {
-  return (
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [ready, setReady] = useState(false);
+  const url = d.fileUrl;
+
+  useEffect(() => {
+    setReady(false);
+    if (!url) return;
+    let cancelled = false;
+    let pdf: PDFDocumentProxy | null = null;
+    let task: RenderTask | null = null;
+    (async () => {
+      try {
+        const [pdfjs, saved] = await Promise.all([loadPdfJs(), savedPdfBytes(url)]);
+        // Le service worker renvoie la copie entière d'un PDF gardé : on la lit donc directement.
+        pdf = await pdfjs.getDocument(
+          saved
+            ? { data: saved }
+            : { url, disableAutoFetch: true, disableStream: true, rangeChunkSize: 65536 },
+        ).promise;
+        const page = await pdf.getPage(1);
+        const canvas = canvasRef.current;
+        const ctx = canvas?.getContext("2d");
+        if (cancelled || !canvas || !ctx) return;
+        const w = canvas.clientWidth;
+        const h = canvas.clientHeight;
+        const fit = w / page.getViewport({ scale: 1 }).width;
+
+        // 1er passage, en petit et hors écran : où se trouve le texte sur la page ?
+        const probe = document.createElement("canvas");
+        const probeVp = page.getViewport({ scale: fit });
+        probe.width = Math.floor(probeVp.width);
+        probe.height = Math.floor(probeVp.height);
+        const probeCtx = probe.getContext("2d", { willReadFrequently: true });
+        if (!probeCtx) return;
+        probeCtx.fillStyle = "#fff";
+        probeCtx.fillRect(0, 0, probe.width, probe.height);
+        task = page.render({ canvasContext: probeCtx, viewport: probeVp });
+        await task.promise;
+        if (cancelled) return;
+        const box = contentBox(probeCtx, probe.width, probe.height);
+
+        // 2e passage : la page agrandie pour que le texte remplisse la largeur de la feuille.
+        const PAD = 10;
+        const zoom = box ? Math.min(Math.max(w / (box.right - box.left + 2 * PAD), 1), 1.8) : 1;
+        const x = box ? Math.min(0, -(box.left - PAD) * zoom) : 0;
+        const y = box ? Math.min(0, -(box.top - PAD) * zoom) : 0;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+        task = page.render({
+          canvasContext: ctx,
+          viewport: page.getViewport({ scale: fit * zoom }),
+          transform: [dpr, 0, 0, dpr, x * dpr, y * dpr],
+        });
+        await task.promise;
+        if (!cancelled) setReady(true);
+      } catch {
+        /* pas de réseau, ou PDF illisible : le dessin de remplacement reste affiché */
+      } finally {
+        void pdf?.destroy();
+        pdf = null;
+      }
+    })();
+    return () => {
+      cancelled = true;
+      task?.cancel();
+      void pdf?.destroy();
+    };
+  }, [url]);
+
+  const pages = `${d.pages} page${d.pages > 1 ? "s" : ""}`;
+  const figure = (
     <figure className="relative overflow-hidden rounded-2xl bg-secondary">
-      <div
-        aria-hidden
-        className="mx-auto mt-5 h-36 w-44 rounded-t-md bg-white px-4 pt-4 text-neutral-800 shadow-lg"
-      >
-        <p className="text-center text-[0.4375rem] font-semibold uppercase tracking-widest opacity-60">
-          UASZ · Département de Mathématiques
-        </p>
-        <p className="mt-2 line-clamp-2 text-center font-serif text-[0.6875rem] font-semibold leading-tight">
-          {d.title}
-        </p>
-        <p className="mt-1 text-center text-[0.4375rem] opacity-60">
-          {d.level} · {d.year}
-        </p>
-        <div className="mt-3 space-y-1.5">
-          {[92, 100, 85, 96, 60].map((w, i) => (
-            <div key={i} className="h-1 rounded bg-neutral-800/15" style={{ width: `${w}%` }} />
-          ))}
+      <div className="relative mx-auto mt-5 h-56 w-4/5 max-w-80 overflow-hidden rounded-t-md bg-white shadow-lg">
+        <div
+          aria-hidden
+          className={`px-5 pt-5 text-neutral-800 transition-opacity duration-300 ${ready ? "opacity-0" : ""}`}
+        >
+          <p className="text-center text-[0.5rem] font-semibold uppercase tracking-widest opacity-60">
+            UASZ · Département de Mathématiques
+          </p>
+          <p className="mt-2 line-clamp-2 text-center font-serif text-sm font-semibold leading-tight">
+            {d.title}
+          </p>
+          <p className="mt-1 text-center text-[0.5rem] opacity-60">
+            {d.level} · {d.year}
+          </p>
+          <div className="mt-4 space-y-2">
+            {[92, 100, 85, 96, 60, 88, 74].map((w, i) => (
+              <div key={i} className="h-1 rounded bg-neutral-800/15" style={{ width: `${w}%` }} />
+            ))}
+          </div>
         </div>
+        <canvas
+          ref={canvasRef}
+          role="img"
+          aria-label={`Extrait de la première page de « ${d.title} »`}
+          aria-hidden={!ready}
+          className={`absolute inset-0 h-full w-full transition-opacity duration-300 ${ready ? "opacity-100" : "opacity-0"}`}
+        />
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-linear-to-t from-white to-transparent"
+        />
       </div>
       <span
         aria-hidden
@@ -248,8 +363,18 @@ function PdfPreview({ d, demo }: { d: Doc; demo: boolean }) {
         PDF
       </span>
       <figcaption className="bg-card/70 py-2 text-center text-xs text-muted-foreground">
-        {demo ? "Aperçu de démonstration" : "PDF"} · {d.pages} page{d.pages > 1 ? "s" : ""}
+        {ready
+          ? `Extrait de la page 1 · ${pages} · Touchez pour lire`
+          : `${demo ? "Aperçu de démonstration" : "PDF"} · ${pages}`}
       </figcaption>
     </figure>
+  );
+
+  return url ? (
+    <Link to="/documents/$id/lire" params={{ id: d.id }} className="press block rounded-2xl">
+      {figure}
+    </Link>
+  ) : (
+    figure
   );
 }

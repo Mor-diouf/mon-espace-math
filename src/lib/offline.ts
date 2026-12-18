@@ -62,16 +62,21 @@ export async function forgetDoc(d: Doc): Promise<void> {
   await cache.delete(`/documents/${d.id}`);
 }
 
+/** La copie du PDF gardée sur le téléphone, ou null si le document n'est pas gardé hors ligne. */
+export async function savedPdfBytes(fileUrl: string): Promise<ArrayBuffer | null> {
+  if (!hasCaches()) return null;
+  const saved = await (await caches.open(PDF_CACHE)).match(fileUrl);
+  return saved ? saved.arrayBuffer() : null;
+}
+
 /**
  * Le contenu du PDF : la copie du téléphone si le document est gardé hors ligne,
  * sinon le réseau. Lève une erreur sans réseau et sans copie.
  */
 export async function pdfBytes(d: Doc): Promise<ArrayBuffer> {
   if (!d.fileUrl) throw new Error("Pas de PDF");
-  if (hasCaches()) {
-    const saved = await (await caches.open(PDF_CACHE)).match(d.fileUrl);
-    if (saved) return saved.arrayBuffer();
-  }
+  const saved = await savedPdfBytes(d.fileUrl);
+  if (saved) return saved;
   const res = await fetch(d.fileUrl);
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.arrayBuffer();
