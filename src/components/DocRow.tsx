@@ -88,7 +88,7 @@ export function CategoryTile({
   const Icon = c.icon;
   return (
     <div aria-hidden className={`grid shrink-0 place-items-center ${c.tile} ${className}`}>
-      <Icon className="h-[52%] w-[52%] fill-inherit" strokeWidth={1.75} />
+      <Icon className="h-[60%] w-[60%]" />
     </div>
   );
 }

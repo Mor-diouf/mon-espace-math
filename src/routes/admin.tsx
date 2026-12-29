@@ -521,7 +521,7 @@ function DocForm({ demo }: { demo: boolean }) {
                 onChange={() => setType(t)}
                 className="sr-only"
               />
-              <Icon aria-hidden className="h-6 w-6" strokeWidth={1.75} />
+              <Icon className="h-7 w-7" />
               {short}
             </label>
           ))}

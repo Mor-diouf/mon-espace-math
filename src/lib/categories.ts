@@ -1,10 +1,10 @@
 import {
-  BookOpenText,
-  ClipboardList,
-  PencilRuler,
-  ScrollText,
-  type LucideIcon,
-} from "lucide-react";
+  CoursIcon,
+  DevoirIcon,
+  ExamenIcon,
+  TdIcon,
+  type CategoryIcon,
+} from "@/components/category-icons";
 import type { Doc } from "./docs";
 
 /**
@@ -17,9 +17,7 @@ export type Category = {
   label: string;
   /** Nom court pour le formulaire du bureau. */
   short: string;
-  /** Nom court au pluriel, pour les tuiles d'une matière. */
-  plural: string;
-  icon: LucideIcon;
+  icon: CategoryIcon;
   tile: string;
 };
 
@@ -28,33 +26,29 @@ export const CATEGORIES: readonly Category[] = [
     type: "Fiche de cours",
     label: "Cours",
     short: "Cours",
-    plural: "Cours",
-    icon: BookOpenText,
-    tile: "bg-s-analyse/13 text-s-analyse fill-s-analyse/20 dark:bg-s-analyse/20",
+    icon: CoursIcon,
+    tile: "bg-s-analyse/13 text-s-analyse dark:bg-s-analyse/20",
   },
   {
     type: "TD",
     label: "TD et exercices",
     short: "TD",
-    plural: "TD",
-    icon: PencilRuler,
-    tile: "bg-s-mesure/13 text-s-mesure fill-s-mesure/20 dark:bg-s-mesure/20",
+    icon: TdIcon,
+    tile: "bg-s-mesure/13 text-s-mesure dark:bg-s-mesure/20",
   },
   {
     type: "Devoir",
     label: "Devoirs et contrôles",
     short: "Devoir",
-    plural: "Devoirs",
-    icon: ClipboardList,
-    tile: "bg-s-calc/13 text-s-calc fill-s-calc/20 dark:bg-s-calc/20",
+    icon: DevoirIcon,
+    tile: "bg-s-calc/13 text-s-calc dark:bg-s-calc/20",
   },
   {
     type: "Examen",
     label: "Examens",
     short: "Examen",
-    plural: "Examens",
-    icon: ScrollText,
-    tile: "bg-s-proba/13 text-s-proba fill-s-proba/20 dark:bg-s-proba/20",
+    icon: ExamenIcon,
+    tile: "bg-s-proba/13 text-s-proba dark:bg-s-proba/20",
   },
 ];
 
@@ -121,7 +115,18 @@ export function categoryOf(docs: Doc[], d: Doc): CategoryType {
 export const isUndated = (d: Doc) => /année non indiquée/i.test(d.description);
 export const yearLabel = (d: Doc) => (isUndated(d) ? "Sans date" : String(d.year));
 
+/** Années couvertes par une liste : « 2016 à 2026 » (les documents sans date ne comptent pas). */
+export function yearRange(docs: Doc[]) {
+  const years = docs.filter((d) => !isUndated(d)).map((d) => d.year);
+  if (years.length === 0) return "Sans date";
+  const [first, last] = [Math.min(...years), Math.max(...years)];
+  return first === last ? String(first) : `${first} à ${last}`;
+}
+
 const byTitle = (a: Doc, b: Doc) => a.title.localeCompare(b.title, "fr", { numeric: true });
+/** De l'année la plus récente à la plus ancienne, les documents sans date à la fin. */
+export const byNewest = (a: Doc, b: Doc) =>
+  Number(isUndated(a)) - Number(isUndated(b)) || b.year - a.year || byTitle(a, b);
 
 /**
  * Les documents d'une catégorie dans une matière. Les corrections reliées à un sujet n'y sont
@@ -131,9 +136,5 @@ const byTitle = (a: Doc, b: Doc) => a.title.localeCompare(b.title, "fr", { numer
 export function docsInCategory(docs: Doc[], subject: string, type: CategoryType): Doc[] {
   return docs
     .filter((d) => d.subject === subject && !sujetOf(docs, d) && categoryOf(docs, d) === type)
-    .sort((a, b) =>
-      type === "Fiche de cours"
-        ? byTitle(a, b)
-        : Number(isUndated(a)) - Number(isUndated(b)) || b.year - a.year || byTitle(a, b),
-    );
+    .sort(type === "Fiche de cours" ? byTitle : byNewest);
 }

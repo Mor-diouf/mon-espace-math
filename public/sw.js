@@ -20,7 +20,7 @@ const KEEP = [PAGES, ASSETS, PDFS];
 /** Pages gardées dès l'installation : les onglets de l'app et la page « pas de connexion ». */
 const SHELL = ["/", "/catalogue", "/mes-docs", "/annonces", "/plus"];
 /** Pages de détail : on garde seulement leur code (n'importe quel identifiant charge le même). */
-const DETAIL = ["/documents/_", "/documents/_/lire", "/annonces/_"];
+const DETAIL = ["/matieres/_", "/documents/_", "/documents/_/lire", "/annonces/_"];
 const OFFLINE_PAGE = "/offline.html";
 const NAV_TIMEOUT_MS = 3500;
 const MAX_ASSETS = 250;

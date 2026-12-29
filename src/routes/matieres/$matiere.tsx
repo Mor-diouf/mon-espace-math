@@ -1,12 +1,22 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { ArrowRight, FolderOpen } from "lucide-react";
-import { DocList, SubjectTile } from "@/components/DocRow";
-import { DemoNote, EmptyState, Pending, sectionLink } from "@/components/kit";
+import { ArrowRight, Check, ChevronRight, FolderOpen, HeartHandshake } from "lucide-react";
+import { CategoryTile, DocList, DocRow } from "@/components/DocRow";
+import { DemoNote, EmptyState, Pending, sectionLink, SectionTitle } from "@/components/kit";
 import { TopBar } from "@/components/TopBar";
-import { CATEGORIES, docsInCategory, findCategory, type Category } from "@/lib/categories";
+import {
+  byNewest,
+  CATEGORIES,
+  categoryOf,
+  docsInCategory,
+  expectsCorrection,
+  findCategory,
+  hasCorrection,
+  yearRange,
+  type Category,
+} from "@/lib/categories";
 import { useDocs, useDocsStatus } from "@/lib/docs";
 import { isPending } from "@/lib/remote";
-import { findUE, LEVEL_NAMES, semesterNumber, subjectShort } from "@/lib/subjects";
+import { findUE, LEVEL_NAMES, semesterNumber, subjectInfo, subjectShort } from "@/lib/subjects";
 
 /** /matieres/Topologie : les catégories. /matieres/Topologie?categorie=Examen : une catégorie. */
 export const Route = createFileRoute("/matieres/$matiere")({
@@ -66,16 +76,31 @@ function MatierePage() {
 function Categories({ matiere }: { matiere: string }) {
   const docs = useDocs();
   const ue = findUE(matiere);
-  const total = docs.filter((d) => d.subject === matiere).length;
+  const subject = subjectInfo(matiere);
+  const SubjectIcon = subject.icon;
+  // Du plus récent au plus ancien, toutes catégories confondues (les cours n'ont pas de correction).
+  const items = CATEGORIES.flatMap((c) => docsInCategory(docs, matiere, c.type)).sort(byNewest);
+  const corrected = items.filter((d) => hasCorrection(docs, d));
+  const waiting = items.filter((d) => expectsCorrection(d) && !hasCorrection(docs, d)).length;
 
   return (
     <>
-      <div className="flex items-center gap-4 rounded-3xl bg-card p-4 shadow-card">
-        <SubjectTile subject={matiere} className="h-16 w-16 rounded-2xl text-[2rem]" />
+      {/* La tuile de l'accueil en grand : même symbole, même couleur. */}
+      <div className={`flex items-center gap-3 rounded-3xl p-4 ${subject.tile}`}>
+        {SubjectIcon ? (
+          <SubjectIcon aria-hidden className="mx-2 h-12 w-12 shrink-0" />
+        ) : (
+          <span
+            aria-hidden
+            className="w-16 shrink-0 text-center font-serif text-[3.25rem] italic leading-none"
+          >
+            {subject.glyph ?? "∑"}
+          </span>
+        )}
         <div className="min-w-0">
           <h2 className="text-xl font-extrabold leading-tight tracking-tight">{matiere}</h2>
           {ue && (
-            <p className="mt-1 text-sm text-muted-foreground">
+            <p className="mt-1 text-sm font-medium text-foreground/75">
               {[
                 LEVEL_NAMES[ue.level],
                 ue.semester && `Semestre ${semesterNumber(ue.level, ue.semester)}`,
@@ -88,58 +113,100 @@ function Categories({ matiere }: { matiere: string }) {
         </div>
       </div>
 
-      {/* Les quatre catégories côte à côte, comme les tuiles des matières sur l'accueil. */}
-      <ul className="mt-4 grid grid-cols-4 gap-2">
-        {CATEGORIES.map((c) => {
-          const n = docsInCategory(docs, matiere, c.type).length;
-          const Icon = c.icon;
-          const content = (
-            <>
-              <Icon aria-hidden className="h-7 w-7 fill-inherit" strokeWidth={1.75} />
-              <span aria-hidden className="text-[0.8125rem] font-bold leading-none">
-                {c.plural}
-              </span>
-              <span aria-hidden className="text-xs font-semibold leading-none opacity-80">
-                {n === 0 ? "Aucun" : `${n} doc${n > 1 ? "s" : ""}`}
-              </span>
-            </>
-          );
-          const shape =
-            "flex h-24 flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-center";
-          return (
-            <li key={c.type}>
-              {n === 0 ? (
-                <div
-                  role="img"
-                  aria-label={`${c.label} : aucun document pour l'instant`}
-                  className={`${shape} border border-dashed border-input fill-transparent text-muted-foreground`}
-                >
-                  {content}
-                </div>
-              ) : (
-                <Link
-                  to="/matieres/$matiere"
-                  params={{ matiere }}
-                  search={{ categorie: c.type }}
-                  aria-label={`${c.label} : ${n} document${n > 1 ? "s" : ""}`}
-                  className={`press ${shape} ${c.tile}`}
-                >
-                  {content}
-                </Link>
-              )}
-            </li>
-          );
-        })}
+      <ul className="mt-4 space-y-2.5">
+        {CATEGORIES.map((c) => (
+          <li key={c.type}>
+            <CategoryCard matiere={matiere} category={c} />
+          </li>
+        ))}
       </ul>
 
-      {total > 0 && (
-        <div className="mt-3 flex justify-center">
-          <Link to="/catalogue" search={{ matiere }} className={sectionLink}>
-            Rechercher dans cette matière <ArrowRight aria-hidden className="h-4 w-4" />
-          </Link>
-        </div>
+      {items.length > 0 && (
+        <section className="mt-4">
+          <SectionTitle title={corrected.length > 0 ? "Déjà corrigés" : "Les plus récents"}>
+            <Link to="/catalogue" search={{ matiere }} className={sectionLink}>
+              Tout voir <ArrowRight aria-hidden className="h-4 w-4" />
+            </Link>
+          </SectionTitle>
+          <ul className="space-y-2">
+            {(corrected.length > 0 ? corrected : items).slice(0, 3).map((d) => (
+              <DocRow key={d.id} d={d} category={categoryOf(docs, d)} />
+            ))}
+          </ul>
+        </section>
       )}
+
+      <div className="mt-5 flex gap-3 rounded-2xl bg-secondary p-4 text-secondary-foreground">
+        <HeartHandshake aria-hidden className="mt-0.5 h-6 w-6 shrink-0 text-primary" />
+        <div className="min-w-0">
+          <p className="text-[0.9375rem] font-bold">
+            {waiting > 0
+              ? `${waiting} sujet${waiting > 1 ? "s attendent" : " attend"} une correction`
+              : "Aidez à compléter cette matière"}
+          </p>
+          <p className="mt-1 text-sm leading-relaxed">
+            {waiting > 0
+              ? "Vous en avez une ? Partagez-la avec le bureau de l'Espace Math : elle servira à toute la promotion."
+              : "Vous avez un cours, un TD ou un ancien sujet ? Partagez-le avec le bureau de l'Espace Math."}
+          </p>
+        </div>
+      </div>
     </>
+  );
+}
+
+/** Une catégorie sur toute la largeur : combien de documents, combien de corrigés, quelles années. */
+function CategoryCard({ matiere, category: c }: { matiere: string; category: Category }) {
+  const docs = useDocs();
+  const list = docsInCategory(docs, matiere, c.type);
+  const n = list.length;
+
+  if (n === 0) {
+    return (
+      <div className="flex min-h-18 items-center gap-4 rounded-2xl border border-dashed border-input px-3 py-2 text-muted-foreground">
+        <span className="grid h-14 w-16 shrink-0 place-items-center">
+          <c.icon className="h-8 w-8" />
+        </span>
+        <div className="min-w-0">
+          <p className="text-base font-bold leading-snug">{c.label}</p>
+          <p className="text-sm">Rien pour l'instant</p>
+        </div>
+      </div>
+    );
+  }
+
+  const isCourse = c.type === "Fiche de cours";
+  const corrected = isCourse ? 0 : list.filter((d) => hasCorrection(docs, d)).length;
+  const pages = list.reduce((sum, d) => sum + d.pages, 0);
+  return (
+    <Link
+      to="/matieres/$matiere"
+      params={{ matiere }}
+      search={{ categorie: c.type }}
+      className="press flex min-h-22 items-center gap-4 rounded-2xl bg-card p-3 shadow-card"
+    >
+      <CategoryTile type={c.type} className="h-16 w-16 rounded-2xl" />
+      <div className="min-w-0 flex-1">
+        <p className="text-base font-bold leading-snug">{c.label}</p>
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-2.5 text-sm">
+          <span>
+            {n} document{n > 1 ? "s" : ""}
+          </span>
+          {corrected > 0 && (
+            <span className="inline-flex items-center gap-1 whitespace-nowrap font-bold text-primary">
+              <Check aria-hidden className="h-4 w-4" strokeWidth={3} />
+              {corrected} corrigé{corrected > 1 ? "s" : ""}
+            </span>
+          )}
+        </p>
+        <p className="mt-0.5 text-xs text-muted-foreground">
+          {[!isCourse && yearRange(list), `${pages} page${pages > 1 ? "s" : ""}`]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      </div>
+      <ChevronRight aria-hidden className="h-5 w-5 shrink-0 text-muted-foreground" />
+    </Link>
   );
 }
 

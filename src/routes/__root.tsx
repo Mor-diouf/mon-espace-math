@@ -131,11 +131,47 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
 const FIRST_RUN_SCRIPT =
   "try{if(localStorage.getItem('mem:onboarded')!=='true')document.documentElement.classList.add('first-run')}catch(e){}";
 
+/**
+ * Répare une app ouverte pendant une mise en ligne. Un fichier pas encore diffusé répond « 404 »,
+ * et le navigateur garderait cette réponse un an : l'app resterait figée. On redemande donc les
+ * fichiers sans passer par ce cache, puis on recharge la page, 3 fois au plus par minute.
+ * Une fois l'app démarrée (__appReady), jamais de rechargement : un formulaire serait perdu.
+ */
+const REPAIR_SCRIPT = `(function(){
+var busy=false;
+addEventListener("error",function(e){
+  var u=e.target&&(e.target.src||e.target.href);
+  if(typeof u!=="string"||u.indexOf("/assets/")<0||busy)return;
+  busy=true;
+  setTimeout(function(){
+    var urls={};
+    document.querySelectorAll('link[href*="/assets/"],script[src*="/assets/"]').forEach(function(n){urls[n.href||n.src]=1});
+    Promise.all(Object.keys(urls).map(function(x){return fetch(x,{cache:"reload"})})).then(function(){
+      busy=false;
+      if(window.__appReady)return;
+      var k="mem:repair",now=Date.now(),t=JSON.parse(sessionStorage.getItem(k)||"[]").filter(function(x){return now-x<60000});
+      if(t.length>=3)return;
+      sessionStorage.setItem(k,JSON.stringify(t.concat(now)));
+      location.reload();
+    }).catch(function(){busy=false});
+  },2000);
+},true);
+})()`;
+
+declare global {
+  interface Window {
+    /** Vrai dès que React a pris la main sur la page (voir REPAIR_SCRIPT). */
+    __appReady?: boolean;
+  }
+}
+
 function RootShell({ children }: { children: ReactNode }) {
   return (
     // suppressHydrationWarning : la classe first-run est ajoutée par le script ci-dessus, hors de React.
     <html lang="fr" suppressHydrationWarning>
       <head>
+        {/* En premier : il doit voir les erreurs de chargement de tous les fichiers qui suivent. */}
+        <script dangerouslySetInnerHTML={{ __html: REPAIR_SCRIPT }} />
         <HeadContent />
         <script dangerouslySetInnerHTML={{ __html: FIRST_RUN_SCRIPT }} />
       </head>
@@ -150,7 +186,10 @@ function RootShell({ children }: { children: ReactNode }) {
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
   // Mode hors ligne : l'app et les PDF gardés restent disponibles sans réseau.
-  useEffect(registerServiceWorker, []);
+  useEffect(() => {
+    window.__appReady = true;
+    registerServiceWorker();
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>

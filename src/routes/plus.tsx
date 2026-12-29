@@ -20,6 +20,7 @@ import {
   useLevel,
   useOffline,
 } from "@/lib/store";
+import { useDocsStatus } from "@/lib/docs";
 import { forgetAll } from "@/lib/offline";
 import { LEVEL_NAMES, LEVELS } from "@/lib/subjects";
 
@@ -47,6 +48,7 @@ function Plus() {
   const level = useLevel();
   const [favs] = useFavorites();
   const [off] = useOffline();
+  const demo = useDocsStatus() === "demo";
 
   const clear = (what: "off" | "fav") => {
     if (what === "off") {
@@ -151,10 +153,12 @@ function Plus() {
                 Contact du bureau :{" "}
                 <span className="italic text-muted-foreground">à compléter</span>
               </li>
-              <li className="flex items-center gap-2">
-                <Info aria-hidden className="h-4 w-4 shrink-0 text-primary" />
-                Les documents et annonces actuels sont fictifs.
-              </li>
+              {demo && (
+                <li className="flex items-center gap-2">
+                  <Info aria-hidden className="h-4 w-4 shrink-0 text-primary" />
+                  Les documents et annonces actuels sont fictifs.
+                </li>
+              )}
             </ul>
           </div>
         </Section>
