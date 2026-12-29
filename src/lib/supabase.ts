@@ -37,6 +37,8 @@ export function errorMessage(error: unknown): string {
   if (/email not confirmed/i.test(msg)) return "Cette adresse e-mail n'est pas encore confirmée.";
   if (e?.code === "42501" || /row-level security|not authorized|unauthorized/i.test(msg))
     return "Ce compte n'a pas le droit de publier.";
+  if (e?.code === "PGRST204" && msg.includes("corrige_de"))
+    return "La base n'est pas à jour : lancez supabase/corrections.sql dans Supabase.";
   if (/exceeded the maximum allowed size|payload too large/i.test(msg))
     return "Le fichier est trop lourd.";
   return msg || "Une erreur est survenue. Réessayez.";

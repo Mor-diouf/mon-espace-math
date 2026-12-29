@@ -1,11 +1,36 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
-import { BookOpen, CircleCheck, CloudDownload, Download, FileQuestion, Star } from "lucide-react";
+import {
+  BookOpen,
+  ChevronRight,
+  CircleCheckBig,
+  CircleCheck,
+  CloudDownload,
+  Clock,
+  Download,
+  FileQuestion,
+  Star,
+} from "lucide-react";
 import { toast } from "sonner";
-import { DocList, downloadSoon, SubjectTile, useOfflineToggle } from "@/components/DocRow";
+import {
+  CategoryTile,
+  DocList,
+  downloadSoon,
+  OfflineButton,
+  SubjectTile,
+  useOfflineToggle,
+} from "@/components/DocRow";
 import { ActionBar, btnOutline, btnPrimary, DemoNote, EmptyState, Pending } from "@/components/kit";
 import { barButton, TopBar } from "@/components/TopBar";
+import {
+  categoryOf,
+  correctionsOf,
+  expectsCorrection,
+  isSelfCorrected,
+  sujetOf,
+  yearLabel,
+} from "@/lib/categories";
 import { DOCS, useDoc, useDocs, useDocsStatus, useFavorites, type Doc } from "@/lib/docs";
 import { openStored, pdfName, savedPdfBytes } from "@/lib/offline";
 import { loadPdfJs } from "@/lib/pdf";
@@ -101,8 +126,19 @@ function DocDetail({ d, demo }: { d: Doc; demo: boolean }) {
       if (!ok && downloadUrl) location.assign(downloadUrl);
     });
   };
-  const related = useDocs()
-    .filter((x) => x.id !== d.id && x.subject === d.subject)
+  // Même matière et même catégorie ; les corrections se trouvent sur la fiche de leur sujet.
+  const docs = useDocs();
+  const category = categoryOf(docs, d);
+  const sujet = sujetOf(docs, d);
+  const related = docs
+    .filter(
+      (x) =>
+        x.id !== d.id &&
+        x.id !== sujet?.id &&
+        x.subject === d.subject &&
+        !sujetOf(docs, x) &&
+        categoryOf(docs, x) === category,
+    )
     .slice(0, 3);
 
   // Sans fichier (démonstration, ou fiche publiée sans PDF), les boutons expliquent pourquoi.
@@ -136,9 +172,11 @@ function DocDetail({ d, demo }: { d: Doc; demo: boolean }) {
           </p>
         </div>
 
+        <CorrectionSection d={d} docs={docs} />
+
         <dl className="mt-5 grid grid-cols-4 divide-x divide-border rounded-2xl bg-card py-3 text-center shadow-card">
           {[
-            ["Année", String(d.year)],
+            ["Année", yearLabel(d)],
             ["Pages", String(d.pages)],
             ["Taille", d.size],
             ["Publié", formatDate(d.date).replace(/ \d{4}$/, "")],
@@ -217,6 +255,79 @@ function DocDetail({ d, demo }: { d: Doc; demo: boolean }) {
         </button>
       </ActionBar>
     </>
+  );
+}
+
+const cardRow = "press-row flex min-h-16 min-w-0 flex-1 items-center gap-3 py-3 pl-4 pr-2";
+
+/**
+ * Sous un sujet : sa correction, qui s'ouvre directement dans le lecteur, ou l'annonce
+ * qu'elle n'est pas encore là. Sous une correction : le retour vers son sujet.
+ */
+function CorrectionSection({ d, docs }: { d: Doc; docs: Doc[] }) {
+  const sujet = sujetOf(docs, d);
+  if (sujet) {
+    return (
+      <div className="mt-5 flex overflow-hidden rounded-2xl bg-card shadow-card">
+        <Link to="/documents/$id" params={{ id: sujet.id }} className={cardRow}>
+          <CategoryTile type={categoryOf(docs, sujet)} className="h-10 w-10 rounded-xl" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[0.9375rem] font-bold">Voir le sujet</span>
+            <span className="block truncate text-xs text-muted-foreground">{sujet.title}</span>
+          </span>
+          <ChevronRight aria-hidden className="h-5 w-5 shrink-0 text-muted-foreground" />
+        </Link>
+      </div>
+    );
+  }
+  if (!expectsCorrection(d)) return null;
+
+  if (isSelfCorrected(d)) {
+    return (
+      <p className="mt-5 flex min-h-16 items-center gap-3 rounded-2xl bg-primary/12 px-4 py-3 text-[0.9375rem] font-bold text-primary">
+        <CircleCheckBig aria-hidden className="h-6 w-6 shrink-0" />
+        La correction est dans ce document
+      </p>
+    );
+  }
+
+  const corrections = correctionsOf(docs, d);
+  if (corrections.length === 0) {
+    return (
+      <div className="mt-5 flex min-h-16 items-center gap-3 rounded-2xl border border-dashed border-input px-4 py-3 text-muted-foreground">
+        <Clock aria-hidden className="h-6 w-6 shrink-0" />
+        <p className="text-[0.9375rem] font-semibold">Correction pas encore disponible</p>
+      </div>
+    );
+  }
+  return (
+    <ul className="mt-5 space-y-2">
+      {corrections.map((c) => (
+        <li key={c.id} className="flex items-stretch overflow-hidden rounded-2xl bg-primary/12">
+          <Link
+            to={c.fileUrl ? "/documents/$id/lire" : "/documents/$id"}
+            params={{ id: c.id }}
+            className={cardRow}
+          >
+            <CircleCheckBig aria-hidden className="h-6 w-6 shrink-0 text-primary" />
+            <span className="min-w-0 flex-1">
+              <span className="block text-[0.9375rem] font-bold text-primary">
+                Voir la correction
+              </span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {/* Avec plusieurs corrections, le titre dit laquelle ouvrir. */}
+                {corrections.length > 1 || !c.title.startsWith(`${d.title} — Corrigé`)
+                  ? c.title
+                  : "PDF"}{" "}
+                · {c.pages} page{c.pages > 1 ? "s" : ""}
+              </span>
+            </span>
+            <ChevronRight aria-hidden className="h-5 w-5 shrink-0 text-primary" />
+          </Link>
+          <OfflineButton d={c} />
+        </li>
+      ))}
+    </ul>
   );
 }
 

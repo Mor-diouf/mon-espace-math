@@ -29,6 +29,8 @@ export type Doc = {
   fileUrl?: string;
   /** Emplacement du PDF dans le stockage Supabase, pour pouvoir le supprimer */
   filePath?: string;
+  /** Sujet dont ce document est la correction (lui-même si le PDF contient les deux) */
+  corrigeDe?: string;
   /** Ajouté depuis l'espace bureau sur cet appareil (mode démo) */
   local?: boolean;
 };
@@ -38,6 +40,9 @@ export type NewDoc = Pick<
   Doc,
   "title" | "level" | "subject" | "type" | "year" | "notions" | "pages" | "description"
 >;
+
+/** Ce que corrige le document ajouté : un sujet déjà publié, ou son propre énoncé. */
+export type Corrige = { de: string } | "lui-même";
 
 /** Taille maximale d'un PDF (la même que dans supabase/schema.sql). */
 export const MAX_PDF_BYTES = 20 * 1024 * 1024;
@@ -74,6 +79,7 @@ export const DOCS: Doc[] = [
     pages: 9,
     description:
       "Corrigé détaillé du sujet de première session, avec les erreurs fréquentes signalées.",
+    corrigeDe: "ana-l1-exam-2025",
   },
   {
     id: "alg-l1-td2",
@@ -284,10 +290,9 @@ type Row = {
   size_bytes: number | null;
   file_path: string | null;
   published_at: string;
+  /** Absent tant que supabase/corrections.sql n'a pas été lancé. */
+  corrige_de?: string | null;
 };
-
-const COLUMNS =
-  "id,title,level,subject,type,year,notions,description,pages,size_bytes,file_path,published_at";
 
 function toDoc(r: Row): Doc {
   const doc: Doc = {
@@ -303,6 +308,7 @@ function toDoc(r: Row): Doc {
     pages: r.pages,
     description: r.description,
   };
+  if (r.corrige_de) doc.corrigeDe = r.corrige_de;
   if (r.file_path && supabase) {
     doc.filePath = r.file_path;
     doc.fileUrl = supabase.storage.from(PDF_BUCKET).getPublicUrl(r.file_path).data.publicUrl;
@@ -317,7 +323,8 @@ const remoteDocs = createRemoteList<Doc>({
     if (!supabase) return [];
     const { data, error } = await supabase
       .from("documents")
-      .select(COLUMNS)
+      // Toutes les colonnes : l'app marche aussi avec une base qui n'a pas encore « corrige_de ».
+      .select("*")
       .order("published_at", { ascending: false })
       .order("created_at", { ascending: false });
     if (error) throw error;
@@ -349,16 +356,19 @@ export function useDoc(id: string): Doc | undefined {
  * Ajoute un document au catalogue.
  * En ligne : envoie le PDF dans le stockage puis enregistre la fiche (réservé au bureau).
  * En démonstration : garde la fiche sur ce téléphone.
+ * `corrige` relie une correction à son sujet.
  * Lève une erreur avec un message en français si l'envoi échoue.
  */
-export async function addDoc(input: NewDoc, file?: File): Promise<Doc> {
+export async function addDoc(input: NewDoc, file?: File, corrige?: Corrige): Promise<Doc> {
   if (!supabase || inDemo()) {
+    const id = `local-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const doc: Doc = {
       ...input,
       size: file ? formatSize(file.size) : "—",
-      id: `local-${Date.now().toString(36)}`,
+      id,
       date: new Date().toISOString().slice(0, 10),
       local: true,
+      ...(corrige ? { corrigeDe: corrige === "lui-même" ? id : corrige.de } : {}),
     };
     addedDocs.set((cur) => [doc, ...cur]);
     return doc;
@@ -376,11 +386,15 @@ export async function addDoc(input: NewDoc, file?: File): Promise<Doc> {
     if (up.error) throw new Error(errorMessage(up.error));
   }
 
-  const { data, error } = await supabase
-    .from("documents")
-    .insert({ ...input, size_bytes: file?.size ?? null, file_path: path })
-    .select(COLUMNS)
-    .single();
+  const row: Record<string, unknown> = {
+    ...input,
+    size_bytes: file?.size ?? null,
+    file_path: path,
+  };
+  if (corrige === "lui-même") row["id"] = row["corrige_de"] = crypto.randomUUID();
+  else if (corrige) row["corrige_de"] = corrige.de;
+
+  const { data, error } = await supabase.from("documents").insert(row).select("*").single();
   if (error) {
     if (path) await bucket.remove([path]);
     throw new Error(errorMessage(error));
@@ -389,6 +403,25 @@ export async function addDoc(input: NewDoc, file?: File): Promise<Doc> {
   const doc = toDoc(data as Row);
   remoteDocs.update((items) => [doc, ...items]);
   return doc;
+}
+
+/** Relie une correction déjà en ligne à son sujet. */
+export async function linkCorrection(correctionId: string, sujetId: string): Promise<void> {
+  const link = (items: Doc[]) =>
+    items.map((d) => (d.id === correctionId ? { ...d, corrigeDe: sujetId } : d));
+  if (!supabase || inDemo()) {
+    addedDocs.set(link);
+    return;
+  }
+  const { data, error } = await supabase
+    .from("documents")
+    .update({ corrige_de: sujetId })
+    .eq("id", correctionId)
+    .select("id");
+  if (error) throw new Error(errorMessage(error));
+  if (!data || data.length === 0)
+    throw new Error("Ce compte n'a pas le droit de modifier ce document.");
+  remoteDocs.update(link);
 }
 
 /** Retire un document (et son PDF). Lève une erreur avec un message en français en cas d'échec. */

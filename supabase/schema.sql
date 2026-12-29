@@ -52,6 +52,11 @@ create table if not exists public.documents (
   created_at timestamptz not null default now()
 );
 
+-- La correction pointe vers son sujet (vers elle-même si le PDF contient les deux).
+-- Pour une base créée avant cette colonne, lancer aussi supabase/corrections.sql.
+alter table public.documents
+  add column if not exists corrige_de uuid references public.documents (id) on delete set null;
+
 alter table public.documents enable row level security;
 
 grant select on public.documents to anon, authenticated;

@@ -9,7 +9,7 @@ export const LEVEL_NAMES: Record<string, string> = {
   M1: "Master 1",
   M2: "Master 2",
 };
-export const DOC_TYPES = ["Examen", "TD", "Corrigé", "Fiche de cours"] as const;
+export const DOC_TYPES = ["Fiche de cours", "TD", "Devoir", "Examen", "Corrigé"] as const;
 
 /**
  * Une discipline donne sa couleur et son symbole à toutes ses UE (Analyse 1 à 4 sont bleues).

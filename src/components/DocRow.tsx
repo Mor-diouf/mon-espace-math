@@ -1,7 +1,8 @@
 import { Link } from "@tanstack/react-router";
-import { CircleCheck, CloudDownload } from "lucide-react";
+import { Check, CircleCheck, CloudDownload } from "lucide-react";
 import { toast } from "sonner";
-import { type Doc, useDocsStatus, useOffline } from "@/lib/docs";
+import { findCategory, hasCorrection, yearLabel } from "@/lib/categories";
+import { type Doc, useDocs, useDocsStatus, useOffline } from "@/lib/docs";
 import { forgetDoc, storeDoc } from "@/lib/offline";
 import { offlineStore } from "@/lib/store";
 import { subjectInfo, subjectShort } from "@/lib/subjects";
@@ -74,13 +75,56 @@ export function useOfflineToggle() {
   return [off, toggleOffline] as const;
 }
 
+/** Tuile à la couleur d'une catégorie (cours, TD, devoir, examen), avec son icône. */
+export function CategoryTile({
+  type,
+  className = "h-12 w-12 rounded-xl",
+}: {
+  type: string;
+  className?: string;
+}) {
+  const c = findCategory(type);
+  if (!c) return null;
+  const Icon = c.icon;
+  return (
+    <div aria-hidden className={`grid shrink-0 place-items-center ${c.tile} ${className}`}>
+      <Icon className="h-[52%] w-[52%] fill-inherit" strokeWidth={1.75} />
+    </div>
+  );
+}
+
+/** Bouton « garder hors ligne » au bout d'une ligne. */
+export function OfflineButton({ d }: { d: Doc }) {
+  const [off, toggleOffline] = useOfflineToggle();
+  const saved = off.includes(d.id);
+  return (
+    <button
+      aria-label={
+        saved
+          ? `Retirer « ${d.title} » des documents hors ligne`
+          : `Garder « ${d.title} » hors ligne`
+      }
+      aria-pressed={saved}
+      onClick={() => toggleOffline(d)}
+      className="press-row grid w-13 shrink-0 place-items-center"
+    >
+      {saved ? (
+        <CircleCheck className="h-6 w-6 text-primary" />
+      ) : (
+        <CloudDownload className="h-6 w-6 text-muted-foreground" />
+      )}
+    </button>
+  );
+}
+
 /**
  * Ligne de document de 72 px : la tuile de matière, le titre, une ligne d'infos,
  * et une seule action à droite (garder hors ligne). Le reste est sur la fiche du document.
+ * `category` : la liste est déjà celle d'une matière, on ne répète donc que l'utile.
  */
-export function DocRow({ d }: { d: Doc }) {
-  const [off, toggleOffline] = useOfflineToggle();
-  const saved = off.includes(d.id);
+export function DocRow({ d, category }: { d: Doc; category?: string }) {
+  const corrected = hasCorrection(useDocs(), d);
+  const pages = `${d.pages} page${d.pages > 1 ? "s" : ""}`;
   return (
     <li className="flex items-stretch overflow-hidden rounded-2xl bg-card shadow-card">
       <Link
@@ -88,40 +132,39 @@ export function DocRow({ d }: { d: Doc }) {
         params={{ id: d.id }}
         className="press-row flex min-w-0 flex-1 items-center gap-3 py-3 pl-3 pr-1"
       >
-        <SubjectTile subject={d.subject} />
+        {category ? <CategoryTile type={category} /> : <SubjectTile subject={d.subject} />}
         <div className="min-w-0 flex-1">
           <p className="line-clamp-2 text-[0.9375rem] font-semibold leading-snug">{d.title}</p>
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">
-            <span className="font-bold text-foreground/85">{d.type}</span> ·{" "}
-            {subjectShort(d.subject)} · {d.level} · {d.year}
-          </p>
+          <div className="mt-0.5 flex items-center gap-2">
+            <p className="min-w-0 truncate text-xs text-muted-foreground">
+              {category ? (
+                `${yearLabel(d)} · ${pages}`
+              ) : (
+                <>
+                  <span className="font-bold text-foreground/85">{d.type}</span> ·{" "}
+                  {subjectShort(d.subject)} · {d.level} · {yearLabel(d)}
+                </>
+              )}
+            </p>
+            {corrected && (category || d.type !== "Corrigé") && (
+              <span className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded-full bg-primary/12 pl-1 pr-2 text-xs font-bold text-primary">
+                <Check aria-hidden className="h-3.5 w-3.5" strokeWidth={3} />
+                Corrigé
+              </span>
+            )}
+          </div>
         </div>
       </Link>
-      <button
-        aria-label={
-          saved
-            ? `Retirer « ${d.title} » des documents hors ligne`
-            : `Garder « ${d.title} » hors ligne`
-        }
-        aria-pressed={saved}
-        onClick={() => toggleOffline(d)}
-        className="press-row grid w-13 shrink-0 place-items-center"
-      >
-        {saved ? (
-          <CircleCheck className="h-6 w-6 text-primary" />
-        ) : (
-          <CloudDownload className="h-6 w-6 text-muted-foreground" />
-        )}
-      </button>
+      <OfflineButton d={d} />
     </li>
   );
 }
 
-export function DocList({ docs }: { docs: Doc[] }) {
+export function DocList({ docs, category }: { docs: Doc[]; category?: string }) {
   return (
     <ul className="space-y-2">
       {docs.map((d) => (
-        <DocRow key={d.id} d={d} />
+        <DocRow key={d.id} d={d} {...(category ? { category } : {})} />
       ))}
     </ul>
   );

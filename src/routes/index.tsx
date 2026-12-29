@@ -38,8 +38,8 @@ function UETile({ u }: { u: UE }) {
   const Icon = u.icon;
   return (
     <Link
-      to="/catalogue"
-      search={{ matiere: u.name }}
+      to="/matieres/$matiere"
+      params={{ matiere: u.name }}
       aria-label={u.option ? `${u.name}, ${u.option}` : u.name}
       className={`press flex h-20 flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-center ${u.tile}`}
     >

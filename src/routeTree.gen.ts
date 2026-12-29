@@ -17,6 +17,7 @@ import { Route as PlusRouteImport } from './routes/plus'
 import { Route as AnnoncesIndexRouteImport } from './routes/annonces/index'
 import { Route as AnnoncesIdRouteImport } from './routes/annonces/$id'
 import { Route as DocumentsIdRouteImport } from './routes/documents/$id'
+import { Route as MatieresMatiereRouteImport } from './routes/matieres/$matiere'
 import { Route as DocumentsIdLireRouteImport } from './routes/documents/$id_.lire'
 
 const IndexRoute = IndexRouteImport.update({
@@ -59,6 +60,11 @@ const DocumentsIdRoute = DocumentsIdRouteImport.update({
   path: '/documents/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MatieresMatiereRoute = MatieresMatiereRouteImport.update({
+  id: '/matieres/$matiere',
+  path: '/matieres/$matiere',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DocumentsIdLireRoute = DocumentsIdLireRouteImport.update({
   id: '/documents/$id_/lire',
   path: '/documents/$id/lire',
@@ -73,6 +79,7 @@ export interface FileRoutesByFullPath {
   '/plus': typeof PlusRoute
   '/annonces/$id': typeof AnnoncesIdRoute
   '/documents/$id': typeof DocumentsIdRoute
+  '/matieres/$matiere': typeof MatieresMatiereRoute
   '/annonces/': typeof AnnoncesIndexRoute
   '/documents/$id/lire': typeof DocumentsIdLireRoute
 }
@@ -84,6 +91,7 @@ export interface FileRoutesByTo {
   '/plus': typeof PlusRoute
   '/annonces/$id': typeof AnnoncesIdRoute
   '/documents/$id': typeof DocumentsIdRoute
+  '/matieres/$matiere': typeof MatieresMatiereRoute
   '/annonces': typeof AnnoncesIndexRoute
   '/documents/$id/lire': typeof DocumentsIdLireRoute
 }
@@ -96,6 +104,7 @@ export interface FileRoutesById {
   '/plus': typeof PlusRoute
   '/annonces/$id': typeof AnnoncesIdRoute
   '/documents/$id': typeof DocumentsIdRoute
+  '/matieres/$matiere': typeof MatieresMatiereRoute
   '/annonces/': typeof AnnoncesIndexRoute
   '/documents/$id_/lire': typeof DocumentsIdLireRoute
 }
@@ -109,6 +118,7 @@ export interface FileRouteTypes {
     | '/plus'
     | '/annonces/$id'
     | '/documents/$id'
+    | '/matieres/$matiere'
     | '/annonces/'
     | '/documents/$id/lire'
   fileRoutesByTo: FileRoutesByTo
@@ -120,6 +130,7 @@ export interface FileRouteTypes {
     | '/plus'
     | '/annonces/$id'
     | '/documents/$id'
+    | '/matieres/$matiere'
     | '/annonces'
     | '/documents/$id/lire'
   id:
@@ -131,6 +142,7 @@ export interface FileRouteTypes {
     | '/plus'
     | '/annonces/$id'
     | '/documents/$id'
+    | '/matieres/$matiere'
     | '/annonces/'
     | '/documents/$id_/lire'
   fileRoutesById: FileRoutesById
@@ -143,6 +155,7 @@ export interface RootRouteChildren {
   PlusRoute: typeof PlusRoute
   AnnoncesIdRoute: typeof AnnoncesIdRoute
   DocumentsIdRoute: typeof DocumentsIdRoute
+  MatieresMatiereRoute: typeof MatieresMatiereRoute
   AnnoncesIndexRoute: typeof AnnoncesIndexRoute
   DocumentsIdLireRoute: typeof DocumentsIdLireRoute
 }
@@ -205,6 +218,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DocumentsIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/matieres/$matiere': {
+      id: '/matieres/$matiere'
+      path: '/matieres/$matiere'
+      fullPath: '/matieres/$matiere'
+      preLoaderRoute: typeof MatieresMatiereRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/documents/$id_/lire': {
       id: '/documents/$id_/lire'
       path: '/documents/$id/lire'
@@ -223,6 +243,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlusRoute: PlusRoute,
   AnnoncesIdRoute: AnnoncesIdRoute,
   DocumentsIdRoute: DocumentsIdRoute,
+  MatieresMatiereRoute: MatieresMatiereRoute,
   AnnoncesIndexRoute: AnnoncesIndexRoute,
   DocumentsIdLireRoute: DocumentsIdLireRoute,
 }

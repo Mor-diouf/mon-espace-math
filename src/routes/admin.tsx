@@ -1,7 +1,8 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   ChevronDown,
+  FileCheck2,
   FilePlus2,
   FileText,
   LogIn,
@@ -12,14 +13,31 @@ import {
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
-import { btnOutline, btnPrimary, Pending, Segmented } from "@/components/kit";
+import { btnOutline, btnPrimary, Pending, SearchField, Segmented } from "@/components/kit";
 import { TopBar } from "@/components/TopBar";
 import { CatMedallion } from "@/components/CatBadge";
 import { addAnnonce, ANNONCE_CATS, removeAnnonce, useAnnonces } from "@/lib/annonces";
 import { recheckAuth, signIn, signOut, useAuth } from "@/lib/auth";
-import { addDoc, MAX_PDF_BYTES, removeDoc, useDocs, useDocsStatus } from "@/lib/docs";
 import {
-  DOC_TYPES,
+  CATEGORIES,
+  expectsCorrection,
+  hasCorrection,
+  isLoneCorrection,
+  type CategoryType,
+} from "@/lib/categories";
+import {
+  addDoc,
+  filterDocs,
+  linkCorrection,
+  MAX_PDF_BYTES,
+  removeDoc,
+  useDocs,
+  useDocsStatus,
+  type Doc,
+  type NewDoc,
+} from "@/lib/docs";
+import { countPages } from "@/lib/pdf";
+import {
   findUE,
   formatDate,
   LEVEL_NAMES,
@@ -238,10 +256,23 @@ function Field({
 }
 
 /** Liste des UE rangées par niveau (« Licence 1 › Analyse 1 · S1 »). */
-function UESelect({ name }: { name: string }) {
+function UESelect({
+  name,
+  value,
+  onChange,
+}: {
+  name: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
   return (
     <span className="relative block">
-      <select name={name} defaultValue={UES[0]?.name} className={`${input} appearance-none pr-9`}>
+      <select
+        name={name}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className={`${input} appearance-none pr-9`}
+      >
         {LEVELS.map((l) => (
           <optgroup key={l} label={LEVEL_NAMES[l] ?? l}>
             {uesOf(l).map((u) => (
@@ -299,108 +330,289 @@ const str = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const message = (err: unknown) =>
   err instanceof Error ? err.message : "Une erreur est survenue. Réessayez.";
 
+/** Vérifie un PDF choisi. Renvoie le message à afficher, ou rien s'il convient. */
+function pdfProblem(file: File): string | undefined {
+  if (file.type !== "application/pdf") return "Le fichier doit être un PDF";
+  if (file.size > MAX_PDF_BYTES) return "Le PDF dépasse 20 Mo : compressez-le avant de l'envoyer";
+  return undefined;
+}
+
+const picked = (f: FormData, k: string) => {
+  const file = f.get(k);
+  return file instanceof File && file.size > 0 ? file : undefined;
+};
+
+/** Publie la correction d'un sujet déjà en ligne : tout sauf le PDF vient de la fiche du sujet. */
+async function addCorrection(sujet: Doc, file: File | undefined, pages: number) {
+  const input: NewDoc = {
+    title: `${sujet.title} — Corrigé`,
+    level: sujet.level,
+    subject: sujet.subject,
+    type: "Corrigé",
+    year: sujet.year,
+    notions: sujet.notions,
+    pages,
+    description: `Correction de « ${sujet.title} ».`,
+  };
+  return addDoc(input, file, { de: sujet.id });
+}
+
+/** Zone en pointillés pour choisir un PDF. */
+function PdfPicker({ name, label, hint }: { name: string; label: string; hint: string }) {
+  const [fileName, setFileName] = useState("");
+  return (
+    <label className="press flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-input bg-card p-5 text-center focus-within:border-primary">
+      <Upload aria-hidden className="h-6 w-6 text-primary" />
+      <span className="max-w-full break-words text-[0.9375rem] font-bold">{fileName || label}</span>
+      <span className="text-xs text-muted-foreground">{hint}</span>
+      <input
+        name={name}
+        type="file"
+        accept="application/pdf"
+        className="sr-only"
+        onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")}
+      />
+    </label>
+  );
+}
+
+const TITLE_HINT: Record<CategoryType, string> = {
+  "Fiche de cours": "Ex. Chapitre 2 — Espaces compacts",
+  TD: "Ex. TD2 2025-2026",
+  Devoir: "Ex. Devoir 2025-2026",
+  Examen: "Ex. Examen 2025-2026",
+};
+
+/** Où se trouve la correction : dans un autre PDF, dans celui du sujet, ou déjà en ligne (son id). */
+const OTHER_PDF = "autre";
+const SAME_PDF = "meme";
+
 function DocForm({ demo }: { demo: boolean }) {
   const navigate = useNavigate();
-  const [fileName, setFileName] = useState("");
+  const docs = useDocs();
   const [busy, setBusy] = useState(false);
+  // Change après chaque ajout : les fichiers choisis sont vidés, la matière et la catégorie restent.
+  const [round, setRound] = useState(0);
+  const [subject, setSubject] = useState(UES[0]?.name ?? "");
+  const [type, setType] = useState<CategoryType>("Fiche de cours");
+  const [corrected, setCorrected] = useState(false);
+  const [where, setWhere] = useState(OTHER_PDF);
+  const isCourse = type === "Fiche de cours";
+  // Corrigés déjà en ligne dont le sujet manquait : on peut les relier à celui qu'on ajoute.
+  // (en démo, seulement ceux ajoutés sur cet appareil : les autres sont fixes)
+  const lone = docs.filter(
+    (d) => d.subject === subject && (!demo || d.local) && isLoneCorrection(docs, d),
+  );
 
   const submit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const form = e.currentTarget;
-    const f = new FormData(form);
+    const f = new FormData(e.currentTarget);
     const title = str(f, "title");
     if (!title) {
       toast.error("Le titre est obligatoire");
       return;
     }
-    const picked = f.get("file");
-    const file = picked instanceof File && picked.size > 0 ? picked : undefined;
+    const withCorrection = !isCourse && corrected;
+    const needsSecond = withCorrection && where === OTHER_PDF;
+    const file = picked(f, "file");
+    const second = needsSecond ? picked(f, "correction") : undefined;
     if (!demo && !file) {
       toast.error("Choisissez le fichier PDF du document");
       return;
     }
-    if (file && file.type !== "application/pdf") {
-      toast.error("Le fichier doit être un PDF");
+    if (!demo && needsSecond && !second) {
+      toast.error("Choisissez le PDF de la correction", {
+        description: "Ou répondez « Pas encore » : vous pourrez l'ajouter plus tard.",
+      });
       return;
     }
-    if (file && file.size > MAX_PDF_BYTES) {
-      toast.error("Le PDF dépasse 20 Mo", { description: "Compressez-le avant de l'envoyer." });
+    const problem = (file && pdfProblem(file)) ?? (second && pdfProblem(second));
+    if (problem) {
+      toast.error(problem);
       return;
     }
 
     setBusy(true);
+    let doc: Doc | undefined;
     try {
-      const doc = await addDoc(
+      // Les deux fichiers sont ouverts avant d'envoyer quoi que ce soit.
+      const pages = file ? await countPages(file) : 1;
+      const secondPages = second ? await countPages(second) : 1;
+      doc = await addDoc(
         {
           title,
           // Le niveau découle de l'UE choisie : impossible de ranger un cours de M2 en M1.
-          level: findUE(str(f, "subject"))?.level ?? "L1",
-          subject: str(f, "subject"),
-          type: str(f, "type"),
+          level: findUE(subject)?.level ?? "L1",
+          subject,
+          type,
           year: Number(str(f, "year")) || new Date().getFullYear(),
           notions: str(f, "notions")
             .split(",")
             .map((n) => n.trim())
             .filter(Boolean),
-          pages: Number(str(f, "pages")) || 1,
+          pages,
           description: str(f, "description") || "Document ajouté par le bureau de l'Espace Math.",
         },
         file,
+        withCorrection && where === SAME_PDF ? "lui-même" : undefined,
       );
-      form.reset();
-      setFileName("");
-      toast.success("Document ajouté au catalogue", {
-        action: {
-          label: "Voir",
-          onClick: () => navigate({ to: "/documents/$id", params: { id: doc.id } }),
+      if (needsSecond) await addCorrection(doc, second, secondPages);
+      else if (withCorrection && where !== SAME_PDF) await linkCorrection(where, doc.id);
+      const { id } = doc;
+      toast.success(
+        withCorrection ? "Document et correction publiés" : "Document ajouté au catalogue",
+        {
+          action: {
+            label: "Voir",
+            onClick: () => navigate({ to: "/documents/$id", params: { id } }),
+          },
         },
-      });
+      );
     } catch (err) {
-      toast.error("Le document n'a pas été ajouté", { description: message(err) });
+      if (doc) {
+        // Le sujet est en ligne : le renvoyer ferait un doublon, on ne garde donc pas le formulaire.
+        toast.error("Le sujet est publié, mais pas sa correction", {
+          description: `${message(err)} Ajoutez-la depuis l'onglet « ${demo ? "Ajouts" : "Publiés"} ».`,
+          duration: 12_000,
+        });
+      } else toast.error("Le document n'a pas été ajouté", { description: message(err) });
     } finally {
       setBusy(false);
     }
+    if (doc) {
+      setRound((n) => n + 1);
+      setCorrected(false);
+      setWhere(OTHER_PDF);
+    }
   };
 
+  const hint = demo
+    ? "En démo, seuls le nom et la taille sont gardés."
+    : "PDF uniquement, 20 Mo au plus.";
+
   return (
-    <form onSubmit={submit} className="mt-5 space-y-4">
-      <Field label="Titre" required>
-        <input
-          name="title"
-          required
-          placeholder="Ex. Annales Analyse 2 — session 1"
-          className={input}
+    <form key={round} onSubmit={submit} className="mt-5 space-y-4">
+      <Field label="Matière (UE)" required>
+        <UESelect
+          name="subject"
+          value={subject}
+          onChange={(v) => {
+            setSubject(v);
+            setWhere(OTHER_PDF);
+          }}
         />
       </Field>
-      <Field label="Matière (UE)" required>
-        <UESelect name="subject" />
+
+      <fieldset>
+        <legend className="mb-1.5 text-sm font-semibold">
+          Catégorie<span className="text-destructive"> *</span>
+        </legend>
+        <div className="grid grid-cols-4 gap-2">
+          {CATEGORIES.map(({ type: t, short, icon: Icon }) => (
+            <label
+              key={t}
+              className={`press flex h-20 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-2xl border-2 text-[0.8125rem] font-bold has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring ${type === t ? "border-primary bg-primary/12 text-primary" : "border-transparent bg-card text-foreground shadow-card"}`}
+            >
+              <input
+                type="radio"
+                name="type"
+                value={t}
+                checked={type === t}
+                onChange={() => setType(t)}
+                className="sr-only"
+              />
+              <Icon aria-hidden className="h-6 w-6" strokeWidth={1.75} />
+              {short}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+
+      <Field label="Titre" required>
+        <input name="title" required placeholder={TITLE_HINT[type]} className={input} />
       </Field>
-      <Field label="Type" required>
-        <Select name="type" options={DOC_TYPES} />
+      <PdfPicker
+        name="file"
+        label={isCourse ? "Choisir le PDF du cours" : "Choisir le PDF du sujet"}
+        hint={hint}
+      />
+
+      {!isCourse && (
+        <fieldset className="space-y-3 rounded-2xl bg-secondary p-3">
+          <legend className="contents">
+            <span className="mb-3 block text-sm font-semibold">La correction existe-t-elle ?</span>
+          </legend>
+          <div className="grid grid-cols-2 gap-2">
+            {[true, false].map((v) => (
+              <label
+                key={String(v)}
+                className={`press flex h-12 cursor-pointer items-center justify-center rounded-full text-sm font-bold has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-ring ${corrected === v ? "bg-primary text-primary-foreground" : "bg-card text-foreground"}`}
+              >
+                <input
+                  type="radio"
+                  name="corrected"
+                  checked={corrected === v}
+                  onChange={() => setCorrected(v)}
+                  className="sr-only"
+                />
+                {v ? "Oui" : "Pas encore"}
+              </label>
+            ))}
+          </div>
+          {corrected ? (
+            <>
+              <Field label="Où est-elle ?">
+                <span className="relative block">
+                  <select
+                    value={where}
+                    onChange={(e) => setWhere(e.target.value)}
+                    className={`${input} appearance-none pr-9`}
+                  >
+                    <option value={OTHER_PDF}>Dans un autre PDF</option>
+                    <option value={SAME_PDF}>Dans le même PDF que le sujet</option>
+                    {lone.length > 0 && (
+                      <optgroup label="Déjà en ligne, sans son sujet">
+                        {lone.map((d) => (
+                          <option key={d.id} value={d.id}>
+                            {d.title}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </select>
+                  <ChevronDown
+                    aria-hidden
+                    className="pointer-events-none absolute right-3 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground"
+                  />
+                </span>
+              </Field>
+              {where === OTHER_PDF && (
+                <PdfPicker name="correction" label="Choisir le PDF de la correction" hint={hint} />
+              )}
+            </>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              Les étudiants verront « Correction pas encore disponible ». Vous pourrez l'ajouter
+              plus tard depuis l'onglet « {demo ? "Ajouts" : "Publiés"} ».
+            </p>
+          )}
+        </fieldset>
+      )}
+
+      <Field label="Année">
+        <input
+          name="year"
+          type="number"
+          inputMode="numeric"
+          min={2000}
+          max={2100}
+          defaultValue={2026}
+          className={input}
+        />
+        <span className="mt-1.5 block text-xs text-muted-foreground">
+          Pour 2025-2026, écrivez 2026. Le nombre de pages est compté tout seul.
+        </span>
       </Field>
-      <div className="grid grid-cols-2 gap-3">
-        <Field label="Année">
-          <input
-            name="year"
-            type="number"
-            inputMode="numeric"
-            min={2000}
-            max={2100}
-            defaultValue={2026}
-            className={input}
-          />
-        </Field>
-        <Field label="Pages">
-          <input
-            name="pages"
-            type="number"
-            inputMode="numeric"
-            min={1}
-            placeholder="4"
-            className={input}
-          />
-        </Field>
-      </div>
       <Field label="Notions (séparées par des virgules)">
         <input name="notions" placeholder="suites, limites, continuité" className={input} />
       </Field>
@@ -413,26 +625,9 @@ function DocForm({ demo }: { demo: boolean }) {
         />
       </Field>
 
-      <label className="press flex cursor-pointer flex-col items-center gap-2 rounded-2xl border-2 border-dashed border-input bg-card p-5 text-center">
-        <Upload aria-hidden className="h-6 w-6 text-primary" />
-        <span className="text-[0.9375rem] font-bold">{fileName || "Choisir le fichier PDF"}</span>
-        <span className="text-xs text-muted-foreground">
-          {demo
-            ? "En démo, seuls le nom et la taille sont gardés."
-            : "PDF uniquement, 20 Mo au plus."}
-        </span>
-        <input
-          name="file"
-          type="file"
-          accept="application/pdf"
-          className="sr-only"
-          onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")}
-        />
-      </label>
-
       <button disabled={busy} className={`${btnPrimary} w-full`}>
         <FilePlus2 className="h-5 w-5" />
-        {busy ? "Envoi en cours…" : "Ajouter au catalogue"}
+        {busy ? "Envoi en cours…" : "Publier"}
       </button>
     </form>
   );
@@ -534,6 +729,32 @@ function Published({ demo }: { demo: boolean }) {
   const allAnnonces = useAnnonces();
   const docs = demo ? allDocs.filter((d) => d.local) : allDocs;
   const annonces = demo ? allAnnonces.filter((a) => a.local) : allAnnonces;
+  const [q, setQ] = useState("");
+  const shownDocs = filterDocs(docs, { q });
+  // Ajout d'une correction : la ligne touchée ouvre le choix du fichier, partagé par toute la liste.
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [target, setTarget] = useState<Doc | null>(null);
+  const [sending, setSending] = useState(false);
+
+  const sendCorrection = async (file: File) => {
+    if (!target) return;
+    const problem = pdfProblem(file);
+    if (problem) {
+      toast.error(problem);
+      return;
+    }
+    if (!window.confirm(`Publier « ${file.name} » comme correction de « ${target.title} » ?`))
+      return;
+    setSending(true);
+    try {
+      await addCorrection(target, file, await countPages(file));
+      toast.success("Correction publiée");
+    } catch (err) {
+      toast.error("La correction n'a pas été publiée", { description: message(err) });
+    } finally {
+      setSending(false);
+    }
+  };
 
   // En ligne, la suppression retire le document pour tous les étudiants : on demande confirmation.
   const remove = async (title: string, run: () => Promise<void>, done: string) => {
@@ -555,26 +776,55 @@ function Published({ demo }: { demo: boolean }) {
     );
   }
   return (
-    <ul className="mt-5 space-y-2">
-      {docs.map((d) => (
-        <Item
-          key={d.id}
-          icon={FileText}
-          title={d.title}
-          sub={`${d.level} · ${d.subject} · ${d.type}`}
-          onDelete={() => void remove(d.title, () => removeDoc(d.id), "Document retiré")}
-        />
-      ))}
-      {annonces.map((a) => (
-        <Item
-          key={a.id}
-          icon={Megaphone}
-          title={a.title}
-          sub={`${a.cat} · ${formatDate(a.date)}`}
-          onDelete={() => void remove(a.title, () => removeAnnonce(a.id), "Annonce retirée")}
-        />
-      ))}
-    </ul>
+    <>
+      {docs.length > 10 && (
+        <div className="mt-4 rounded-full shadow-card">
+          <SearchField value={q} onChange={setQ} />
+        </div>
+      )}
+      <input
+        ref={fileInput}
+        type="file"
+        accept="application/pdf"
+        aria-label="PDF de la correction"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void sendCorrection(file);
+        }}
+      />
+      <ul className="mt-4 space-y-2">
+        {shownDocs.map((d) => (
+          <Item
+            key={d.id}
+            icon={FileText}
+            title={d.title}
+            sub={`${d.level} · ${d.subject} · ${d.type}`}
+            {...(expectsCorrection(d) && !hasCorrection(allDocs, d)
+              ? {
+                  busy: sending,
+                  onAddCorrection: () => {
+                    setTarget(d);
+                    fileInput.current?.click();
+                  },
+                }
+              : {})}
+            onDelete={() => void remove(d.title, () => removeDoc(d.id), "Document retiré")}
+          />
+        ))}
+        {!q &&
+          annonces.map((a) => (
+            <Item
+              key={a.id}
+              icon={Megaphone}
+              title={a.title}
+              sub={`${a.cat} · ${formatDate(a.date)}`}
+              onDelete={() => void remove(a.title, () => removeAnnonce(a.id), "Annonce retirée")}
+            />
+          ))}
+      </ul>
+    </>
   );
 }
 
@@ -583,11 +833,16 @@ function Item({
   title,
   sub,
   onDelete,
+  onAddCorrection,
+  busy = false,
 }: {
   icon: typeof FileText;
   title: string;
   sub: string;
   onDelete: () => void;
+  /** Présent quand le sujet attend encore sa correction. */
+  onAddCorrection?: () => void;
+  busy?: boolean;
 }) {
   return (
     <li className="flex min-h-16 items-center gap-3 rounded-2xl bg-card py-2 pl-4 pr-1 shadow-card">
@@ -595,6 +850,17 @@ function Item({
       <div className="min-w-0 flex-1">
         <p className="truncate text-[0.9375rem] font-semibold">{title}</p>
         <p className="truncate text-xs text-muted-foreground">{sub}</p>
+        {onAddCorrection && (
+          <button
+            onClick={onAddCorrection}
+            disabled={busy}
+            aria-label={`Ajouter la correction de « ${title} »`}
+            className="press hit -ml-1 mt-1 flex h-10 items-center gap-1.5 rounded-full px-1 text-sm font-bold text-primary disabled:opacity-40"
+          >
+            <FileCheck2 aria-hidden className="h-4 w-4" />
+            Ajouter la correction
+          </button>
+        )}
       </div>
       <button
         aria-label={`Supprimer « ${title} »`}

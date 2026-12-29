@@ -2,7 +2,8 @@ import { Link, useCanGoBack, useRouter } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import type { ReactNode } from "react";
 
-type Fallback = "/" | "/catalogue" | "/annonces" | "/plus";
+/** Où aller si l'écran a été ouvert directement ; `{ matiere }` : la page de cette matière. */
+type Fallback = "/" | "/catalogue" | "/annonces" | "/plus" | { matiere: string };
 
 /** Bouton rond de 48 px pour le bandeau vert. */
 export const barButton =
@@ -41,10 +42,17 @@ function BackButton({ fallback }: { fallback: Fallback }) {
   const router = useRouter();
   const canGoBack = useCanGoBack();
   const icon = <ArrowLeft className="h-6 w-6" />;
-  return canGoBack ? (
-    <button aria-label="Retour" onClick={() => router.history.back()} className={barButton}>
+  if (canGoBack) {
+    return (
+      <button aria-label="Retour" onClick={() => router.history.back()} className={barButton}>
+        {icon}
+      </button>
+    );
+  }
+  return typeof fallback === "object" ? (
+    <Link to="/matieres/$matiere" params={fallback} aria-label="Retour" className={barButton}>
       {icon}
-    </button>
+    </Link>
   ) : (
     <Link to={fallback} aria-label="Retour" className={barButton}>
       {icon}
